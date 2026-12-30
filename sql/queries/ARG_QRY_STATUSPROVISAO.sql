@@ -58,8 +58,20 @@ ORDER BY LAN.REFERENCIA, LAN.SEQUENCIA;
 
 
 -- ---------------------------------------------------------------------------
--- 2) RESUMO: uma linha por pedido, com flags PROVISAO_LANCADA / ESTORNO_LANCADO
---    (use esta para monitorar vários pedidos AD_PROVISIONA = 'S' de uma vez)
+-- 2) RESUMO: versão usada pelo gadget "STATUS DA PROVISÃO DE UM PEDIDO DE
+--    COMPRA" (Construtor de Componentes) - uma linha por pedido, com
+--    parâmetro de período (:P_PERIODO.INI/FIN por DTNEG) e a coluna FATURADO.
+--
+-- CORREÇÃO (18/08/2026): a coluna FATURADO usava só CAB.PENDENTE ('N' =
+-- Faturado) - a MESMA falha de fundo que causou o bug do estorno em pedido
+-- parcial (ver CORREÇÃO 5 em ARG_STP_GERAESTORNO_AGENDADO.sql). Um pedido
+-- recebido PARCIALMENTE tem PENDENTE='S' mesmo já tendo nota fiscal de
+-- entrada (TIPMOV='C') vinculada - o dashboard mostrava "Não Faturado" pra
+-- um pedido que já tinha nota, só porque ainda sobrava saldo em aberto.
+-- Trocado pra checar a MESMA condição EXISTS usada no gatilho do estorno -
+-- FATURADO agora significa "existe nota de destino TIPMOV='C' vinculada",
+-- não o status de saldo do pedido. Como o CASE não referencia mais
+-- CAB.PENDENTE, ele saiu do GROUP BY (não precisa mais estar lá).
 -- ---------------------------------------------------------------------------
 SELECT
     CAB.NUNOTA,
@@ -67,12 +79,27 @@ SELECT
     CAB.DTNEG,
     PAR.NOMEPARC,
     CAB.AD_PROVISIONA,
+    CASE WHEN EXISTS (
+                SELECT 1
+                  FROM TGFVAR VAR
+                  JOIN TGFCAB DEST ON DEST.NUNOTA = VAR.NUNOTA
+                 WHERE VAR.NUNOTAORIG = CAB.NUNOTA
+                   AND DEST.TIPMOV = 'C'
+              ) THEN 'Faturado' ELSE 'Não Faturado' END          AS FATURADO,
     CASE WHEN MAX(CASE WHEN LAN.INDESTORNADO IN ('N','F') THEN 1 END) = 1
          THEN 'S' ELSE 'N' END                                   AS PROVISAO_LANCADA,
     MIN(CASE WHEN LAN.INDESTORNADO IN ('N','F') THEN LAN.REFERENCIA END) AS DT_PROVISAO,
-    CASE WHEN MAX(CASE WHEN LAN.INDESTORNADO = 'S' THEN 1 END) = 1
-         THEN 'S' ELSE 'N' END                                   AS ESTORNO_LANCADO,
-    MIN(CASE WHEN LAN.INDESTORNADO = 'S' THEN LAN.REFERENCIA END)       AS DT_ESTORNO
+    -- Subconsulta para saber se o Estorno foi Lançado
+    NVL((SELECT MAX('S')
+           FROM TCBLAN EST
+          WHERE EST.AD_NUNOTAORIG = CAB.NUNOTA
+            AND EST.INDESTORNADO = 'S'), 'N')                    AS ESTORNO_LANCADO,
+    -- Subconsulta para buscar a Data do Estorno
+    (SELECT MIN(EST.REFERENCIA)
+       FROM TCBLAN EST
+      WHERE EST.AD_NUNOTAORIG = CAB.NUNOTA
+        AND EST.INDESTORNADO = 'S')                              AS DT_ESTORNO,
+    CAB.VLRNOTA
 FROM TGFCAB CAB
 JOIN TGFPAR PAR
   ON PAR.CODPARC = CAB.CODPARC
@@ -85,6 +112,7 @@ LEFT JOIN TCBLAN LAN
  AND LAN.NUMLOTE    = TCI.NUMLOTE
  AND LAN.NUMLANC    = TCI.NUMLANC
 WHERE CAB.TIPMOV = 'O'
-  AND (CAB.AD_PROVISIONA = 'S' OR CAB.NUNOTA = 812851)  -- << ajustar filtro
-GROUP BY CAB.NUNOTA, CAB.NUMNOTA, CAB.DTNEG, PAR.NOMEPARC, CAB.AD_PROVISIONA
+  AND CAB.AD_PROVISIONA = 'S'
+  AND CAB.DTNEG BETWEEN :P_PERIODO.INI AND :P_PERIODO.FIN
+GROUP BY CAB.NUNOTA, CAB.NUMNOTA, CAB.DTNEG, PAR.NOMEPARC, CAB.AD_PROVISIONA, CAB.VLRNOTA
 ORDER BY CAB.NUNOTA;

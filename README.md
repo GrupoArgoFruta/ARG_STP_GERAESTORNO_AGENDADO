@@ -50,8 +50,10 @@ Provisão mensal das NFs/
 | `ARG_STP_GERAESTORNO_AGENDADO` | Rotina agendada (Proc. Banco de dados) | Compras | Encontra lançamentos de origem (gerados pelo motor nativo via `AD_PROVISIONA`) ainda sem estorno cujo pedido já tem NF de compra vinculada (`TGFVAR`), e grava a perna espelho (D↔R invertido) na data de entrada da 1ª NF. Um pedido com erro não trava os outros. |
 | `ARG_QRY_SIMULA_ESTORNO` | Consulta (DBExplorer) | Compras | Simula a próxima execução da rotina de estorno: pedido, valor, competência/data do estorno e se vai falhar por período fechado. |
 | `ARG_STP_PROVISAONF_FISCAL` | Botão de ação | Fiscal | A partir dos protocolos selecionados na tela de Protocolo Fiscal, calcula Natureza/Conta (via `TGFNCC`, usando rateio de `TGFRAT` quando existir) e grava **provisão + estorno D+1** direto em `TCBLAN`, já que aqui a origem não existe em nenhum lugar do sistema ainda. |
-| `ARG_QRY_STATUSPROVISAO` | Consulta (DBExplorer) | Compras | Mostra, por pedido, se a provisão e o estorno já foram lançados e em que data. **Ver Observações — precisa de ajuste antes de virar dashboard.** |
+| `ARG_QRY_STATUSPROVISAO` | Consulta (DBExplorer) | Compras | Mostra, por pedido, se a provisão e o estorno já foram lançados e em que data. |
 | `ARG_QRY_PROTOCOLOFISCAL` | Consulta (grid) | Fiscal | Base da grid da tela de Protocolo Fiscal; alimenta o `ARG_STP_PROVISAONF_FISCAL`. |
+| `ARG_QRY_ESTORNOS_DUPLICADOS` | Consulta (DBExplorer) | Compras | Só leitura. Lista pedidos com mais de um lançamento de estorno (defeito de 14 a 18/08/2026). |
+| `ARG_DEL_ESTORNOS_DUPLICADOS` / `ARG_DEL_ESTORNOS_LOTE222` | Script histórico | Compras | Limpezas escritas para os dados de 18/08/2026. **Não rodar de novo.** |
 
 ### Parâmetros
 
@@ -145,7 +147,7 @@ flowchart TD
 - **Erro por pedido, não por lote.** Cada pedido roda num `SAVEPOINT`; se falhar, só ele é desfeito. Depois do `COMMIT` a rotina levanta `ORA-20010` com os pedidos que falharam, para aparecer no status da Ação Agendada.
 - **NF em período contábil fechado falha de propósito.** A trigger `ARG_INC_UPD_DEL_TCBLAN` bloqueia lançamento com `DTMOV` até o último `AD_FECHAMOD.PERFECHA`. Por decisão de 02/10/2026 a data não é empurrada para o 1º dia aberto: o pedido fica no erro do job até a contabilidade reabrir o período ou liberar em `AD_LANEXCECAO`. A coluna `PREVISAO` da `ARG_QRY_SIMULA_ESTORNO` mostra esses casos antes de rodar.
 - **Idempotência:** `TGFCAB.AD_GERAESTORNO<>'S'` + não existir nenhum estorno do pedido (`TCBLAN.AD_NUNOTAORIG` + `INDESTORNADO='S'`). O texto do `COMPLHIST` é só exibição.
-- **`ARG_QRY_STATUSPROVISAO.sql` precisa de ajuste antes de virar dashboard**: a versão atual detecta a perna de estorno via join `TCBINT`→`TCBLAN`, igual à perna de origem — mas isso nunca vai casar nenhuma linha, porque o estorno não tem `TCBINT` (ver ponto acima). Precisa trocar para usar `TCBLAN.AD_NUNOTAORIG`, igual já foi validado manualmente via DBExplorer.
+- **`ARG_QRY_STATUSPROVISAO.sql`, consulta 2 (resumo)**: acha o estorno por `TCBLAN.AD_NUNOTAORIG` e considera `FATURADO` quando existe NF de compra (`TIPMOV='C'`) vinculada, não pelo saldo do pedido. É a versão escrita em 18/08/2026 para o gadget de status; usa o parâmetro `:P_PERIODO`.
 - **Três ambientes Sankhya distintos**: Treinamento (`192.168.5.82:8380`), Homologação (`sankhyahomolo.argofruta.com`) e Produção (`sankhyaprod.argofruta.com`). A Ação Agendada precisa ser conferida/configurada em cada um separadamente — não são a mesma instância.
 - **Status atual (03/08/2026): em validação, não aprovado em produção.** A Ação Agendada de Produção segue com sua config original até a contabilidade validar o novo cron (`0 0 0 1 * ?`, hoje só ajustado em Treinamento). Pendências conhecidas: confirmar "Transação automática" da Ação Agendada em Produção; validar assunções (a) mesmo `NUMLOTE` do estorno e (c) `CODUSU` do estorno = usuário da origem (só a assunção de data foi confirmada até agora).
 
